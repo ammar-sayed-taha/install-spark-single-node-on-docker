@@ -1,0 +1,85 @@
+
+name: spark-single-node
+
+# Shared volumes
+x-spark-volumes: &spark-volumes
+  - ./conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
+  - ./spark-events:/opt/spark/spark-events
+  - ./data:/opt/spark/data
+  - ./apps:/opt/spark/apps
+
+services:
+  spark-master:
+    # image: apache/spark:4.0.1-python3
+    image: apache/spark:4.2.1-java21-python3
+    container_name: spark-master
+    hostname: spark-master
+    user: root
+    restart: unless-stopped
+
+    environment:
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_MASTER_WEBUI_PORT: 8080
+
+      SPARK_WORKER_HOST: spark-master # Advertises the master node
+      SPARK_WORKER_CORES: 4
+      SPARK_WORKER_MEMORY: 2g
+      SPARK_WORKER_WEBUI_PORT: 8081
+
+      # SPARK_HISTORY_OPTS: >-
+      #   -Dspark.history.fs.logDirectory=file:///opt/spark/spark-events
+
+      SPARK_HOME: /opt/spark
+      PYSPARK_PYTHON: python
+      PYSPARK_DRIVER_PYTHON: python
+      PATH: "/opt/spark/bin:/opt/spark/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+    ports:
+      - "7077:7077"       # Spark Master
+      - "8080:8080"       # Spark Master Web UI
+      - "8081:8081"       # Co-located Worker Web UI
+      - "18080:18080"     # Spark History Server UI
+      - "4040:4040"       # Live Spark Application UI
+
+    volumes: *spark-volumes
+
+    command:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+
+        # Configure Python executable
+        ln -sf "$(which python3)" /usr/local/bin/python
+
+        # Create required directories
+        mkdir -p /opt/spark/spark-events
+        mkdir -p /opt/spark/data
+        mkdir -p /opt/spark/apps
+        mkdir -p /opt/spark/logs
+
+        # Configure persistent Bash environment
+        cat > /root/.bashrc <<'EOF'
+        # SPARK_ENVIRONMENT_CONFIG
+        export SPARK_HOME=/opt/spark
+        export PATH="/opt/spark/bin:/opt/spark/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        export PYTHONPATH="$(printf '%s:' /opt/spark/python/lib/*.zip)${PYTHONPATH:+:$PYTHONPATH}"
+        export PYSPARK_PYTHON=python
+        export PYSPARK_DRIVER_PYTHON=python
+        EOF
+
+
+        # Start Spark services
+        /opt/spark/sbin/start-history-server.sh
+        /opt/spark/sbin/start-master.sh
+        /opt/spark/sbin/start-worker.sh --host spark-master spark://spark-master:7077
+
+        tail -F /dev/null
+
+    networks:
+      - spark-net
+
+networks:
+  spark-net:
+    driver: bridge
